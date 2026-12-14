@@ -1,9 +1,11 @@
 import http from 'node:http';
+import { getForexStatus, startForexBot } from './forex-bot/index.mjs';
 const port = Number(process.env.PORT || 3000);
 const secret = process.env.PROXY_SECRET;
 const hosts = ['https://www.binance.com', 'https://p2p.binance.com'];
 const server = http.createServer(async (req, res) => {
   if (req.url === '/health') { res.writeHead(200, {'content-type':'text/plain'}); return res.end('ok'); }
+  if (req.url === '/forex/status') { res.writeHead(200, {'content-type':'application/json'}); return res.end(JSON.stringify(getForexStatus())); }
   if (req.url?.startsWith('/binance')) {
     if (!secret || req.headers['x-proxy-secret'] !== secret) { res.writeHead(401); return res.end('Unauthorized'); }
     const params = new URL(req.url, 'http://localhost').searchParams;
@@ -22,4 +24,7 @@ const server = http.createServer(async (req, res) => {
   }
   res.writeHead(404); res.end('Not found');
 });
-server.listen(port, () => console.log(`Proxy listening on ${port}`));
+server.listen(port, () => {
+  console.log(`Proxy listening on ${port}`);
+  startForexBot();
+});

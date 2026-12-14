@@ -1,0 +1,133 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { calcIndicators } from '../indicators.mjs';
+import { SignalV30Engine, formatSignalMessage } from '../strategy.mjs';
+
+test('calcIndicators computes EMA, MACD, RSI, ATR matching Pine Script lengths', () => {
+  // 40 rising bars then a dip
+  const bars = Array.from({ length: 40 }, (_, i) => ({
+    time: 1000 + i * 60,
+    open: 3600 + i * 0.5,
+    high: 3602 + i * 0.5,
+    low: 3599 + i * 0.5,
+    close: 3601 + i * 0.5,
+  }));
+
+  const ind = calcIndicators(bars, {
+    len1: 3, len2: 7, len3: 14,
+    mFast: 8, mSlow: 17, mSig: 9,
+    rsiLen: 14, stLen: 14, stSmooth: 3, atrLen: 14,
+  });
+
+  const last = ind.at(-1);
+  assert.ok(last.e1 > last.e2 && last.e2 > last.e3, 'EMA3 > EMA7 > EMA14 in uptrend');
+  assert.ok(last.macdLine > 0, 'MACD > 0 in uptrend');
+  assert.ok(last.rsi > 50, 'RSI > 50 in uptrend');
+  assert.ok(Math.abs(last.atr - 3.0) < 0.1, `ATR should be ~3.0, got ${last.atr}`);
+});
+
+test('SignalV30Engine triggers BUY entry on new uptrend, then TP1 hit, then SL after TP1', () => {
+  const engine = new SignalV30Engine({
+    slMult: 2.0,
+    minAtr: 2.0,
+    rr: 5.0,
+    tp1Pct: 30.0,
+  });
+
+  // Build 30 flat/downtrend bars so upAlign is false, ATR >= 2
+  const warmupBars = Array.from({ length: 30 }, (_, i) => ({
+    time: 1000 + i * 60,
+    open: 3700 - i * 0.5,
+    high: 3702 - i * 0.5,
+    low: 3698 - i * 0.5,
+    close: 3699.5 - i * 0.5,
+  }));
+  engine.warmup(warmupBars);
+
+  // Push strong bullish bars until BUY triggers (RSI in 45..70, upAlign flips true)
+  let entryEvent = null;
+  let t = 1000 + 30 * 60;
+  for (let i = 0; i < 15; i++) {
+    const base = 3685 + i * 2.2;
+    const events = engine.onBarClose({
+      time: t + i * 60,
+      open: base,
+      high: base + 2.5,
+      low: base - 1.5,
+      close: base + 2.0,
+    });
+    const found = events.find((e) => e.type === 'ENTRY');
+    if (found) {
+      entryEvent = found;
+      break;
+    }
+  }
+
+  assert.ok(entryEvent, 'Should trigger BUY ENTRY');
+  assert.equal(entryEvent.dir, 1);
+  assert.ok(entryEvent.tp1P > entryEvent.entryP);
+  assert.ok(entryEvent.tp2P > entryEvent.tp1P);
+  assert.ok(entryEvent.slP < entryEvent.entryP);
+
+  // Verify TP1 is 30% of distance from entry to TP2
+  const ratio = (entryEvent.tp1P - entryEvent.entryP) / (entryEvent.tp2P - entryEvent.entryP);
+  assert.ok(Math.abs(ratio - 0.3) < 1e-6);
+
+  // Next bar live tick hits TP1
+  const tp1Events = engine.onBarUpdate({
+    time: entryEvent.time + 60,
+    open: entryEvent.entryP,
+    high: entryEvent.tp1P + 0.1,
+    low: entryEvent.entryP - 0.1,
+    close: entryEvent.tp1P,
+  });
+  assert.equal(tp1Events.length, 1);
+  assert.equal(tp1Events[0].type, 'TP1');
+  assert.equal(tp1Events[0].tradeId, entryEvent.tradeId);
+
+  // Subsequent tick on same bar hits SL -> SL_AFTER_TP1
+  const slEvents = engine.onBarUpdate({
+    time: entryEvent.time + 60,
+    open: entryEvent.entryP,
+    high: entryEvent.tp1P + 0.1,
+    low: entryEvent.slP - 0.1,
+    close: entryEvent.slP,
+  });
+  assert.equal(slEvents.length, 1);
+  assert.equal(slEvents[0].type, 'SL_AFTER_TP1');
+  assert.equal(slEvents[0].tradeId, entryEvent.tradeId);
+});
+
+test('formatSignalMessage matches Telegram screenshot format', () => {
+  const entryMsg = formatSignalMessage({
+    type: 'ENTRY',
+    dir: 1,
+    symbolName: 'XAUUSD',
+    timeframeLabel: '1m',
+    entryP: 3777.5,
+    slP: 3772.13,
+    tp1P: 3785.57,
+    tp2P: 3804.39,
+  });
+  assert.equal(
+    entryMsg,
+    'Buy XAUUSD (1m)\nEntry 3777.50\nSL 3772.13\nTP1 3785.57\nTP2 3804.39',
+  );
+
+  assert.equal(
+    formatSignalMessage({ type: 'TP1', dir: 1, symbolName: 'XAUUSD', timeframeLabel: '1m' }),
+    'Buy XAUUSD (1m)\nTP1 hit',
+  );
+  assert.equal(
+    formatSignalMessage({ type: 'SL_AFTER_TP1', dir: 1, symbolName: 'XAUUSD', timeframeLabel: '1m' }),
+    'Buy XAUUSD (1m)\nSL hit after TP1',
+  );
+  assert.equal(
+    formatSignalMessage({ type: 'SL', dir: -1, symbolName: 'XAUUSD', timeframeLabel: '1m' }),
+    'Sell XAUUSD (1m)\nSL hit',
+  );
+  assert.equal(
+    formatSignalMessage({ type: 'TP2', dir: 1, symbolName: 'XAUUSD', timeframeLabel: '1m' }),
+    'Buy XAUUSD (1m)\nTP2 hit',
+  );
+});
