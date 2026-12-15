@@ -167,3 +167,54 @@ test('resolveStreamsConfig parses FOREX_STREAMS JSON array with defaults', () =>
   assert.equal(streams[1].symbol, 'BINANCE:BTCUSDT');
   assert.deepEqual(streams[1].timeframes, ['5']);
 });
+
+test('TelegramNotifier retries on transient fetch error and resends missing ENTRY before reply', async () => {
+  const sent = [];
+  let calls = 0;
+  const mockFetch = async (_url, opts) => {
+    calls++;
+    if (calls === 1) throw new Error('fetch failed');
+    const body = JSON.parse(opts.body);
+    sent.push(body);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, result: { message_id: 100 + sent.length } }),
+    };
+  };
+
+  const notifier = new TelegramNotifier({
+    botToken: 't',
+    chatId: 'c',
+    fetchImpl: mockFetch,
+    retryDelaysMs: [1, 1],
+  });
+
+  await notifier.sendEvent({
+    type: 'TP1',
+    tradeId: 1,
+    dir: 1,
+    exchange: 'BINANCE',
+    symbolName: 'BTCUSDT',
+    timeframeLabel: '5m',
+    entrySnapshot: {
+      type: 'ENTRY',
+      tradeId: 1,
+      dir: 1,
+      exchange: 'BINANCE',
+      symbolName: 'BTCUSDT',
+      timeframeLabel: '5m',
+      entryP: 44318.25,
+      slP: 43971.43,
+      tp1P: 44838.48,
+      tp2P: 46052.35,
+      time: 1797324000,
+    },
+  });
+
+  assert.equal(sent.length, 2);
+  assert.match(sent[0].text, /^Buy BTCUSDT \(5m\) - BINANCE\nEntry 44318\.25/);
+  assert.match(sent[0].text, /\nTime \d{2}:\d{2} \d{2}\/\d{2} \(UTC\+7\)$/);
+  assert.equal(sent[1].text, 'Buy BTCUSDT (5m) - BINANCE\nTP1 hit');
+  assert.equal(sent[1].reply_to_message_id, 101);
+});

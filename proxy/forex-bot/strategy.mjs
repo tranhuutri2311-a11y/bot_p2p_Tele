@@ -32,6 +32,16 @@ export const DEFAULT_CONFIG = {
   maxBarsHistory: 400,
 };
 
+export function formatEntryTime(unixSec) {
+  if (!Number.isFinite(unixSec)) return '';
+  const d = new Date((unixSec + 7 * 3600) * 1000);
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
+  return `${hh}:${mm} ${dd}/${mo} (UTC+7)`;
+}
+
 export function formatSignalMessage(event, priceDecimals = 2) {
   const side = event.dir === 1 ? 'Buy' : 'Sell';
   const ex = event.exchange ? ` - ${event.exchange}` : '';
@@ -39,8 +49,10 @@ export function formatSignalMessage(event, priceDecimals = 2) {
   const px = (v) => Number(v).toFixed(priceDecimals);
 
   switch (event.type) {
-    case 'ENTRY':
-      return `${header}\nEntry ${px(event.entryP)}\nSL ${px(event.slP)}\nTP1 ${px(event.tp1P)}\nTP2 ${px(event.tp2P)}`;
+    case 'ENTRY': {
+      const timeLine = event.showEntryTime && event.time ? `\nTime ${formatEntryTime(event.time)}` : '';
+      return `${header}\nEntry ${px(event.entryP)}\nSL ${px(event.slP)}\nTP1 ${px(event.tp1P)}\nTP2 ${px(event.tp2P)}${timeLine}`;
+    }
     case 'TP1':
       return `${header}\nTP1 hit`;
     case 'TP2':
@@ -126,6 +138,20 @@ export class SignalV30Engine {
         tp1JustHit = true;
       }
 
+      const entrySnapshot = {
+        type: 'ENTRY',
+        tradeId,
+        dir: dirNow,
+        entryP: this.entryP,
+        slP: this.slP,
+        tp1P: this.tp1P,
+        tp2P: this.tp2P,
+        time: this.entryBarTime,
+        exchange: this.cfg.exchange,
+        symbolName: this.cfg.symbolName,
+        timeframeLabel: this.cfg.timeframeLabel,
+      };
+
       if (tp1JustHit && !silent) {
         events.push({
           type: 'TP1',
@@ -136,6 +162,7 @@ export class SignalV30Engine {
           exchange: this.cfg.exchange,
           symbolName: this.cfg.symbolName,
           timeframeLabel: this.cfg.timeframeLabel,
+          entrySnapshot,
         });
       }
 
@@ -154,6 +181,7 @@ export class SignalV30Engine {
             exchange: this.cfg.exchange,
             symbolName: this.cfg.symbolName,
             timeframeLabel: this.cfg.timeframeLabel,
+            entrySnapshot,
           });
         }
       }
