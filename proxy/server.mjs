@@ -24,7 +24,15 @@ const server = http.createServer(async (req, res) => {
   }
   res.writeHead(404); res.end('Not found');
 });
+let forexFeeds = [];
 server.listen(port, () => {
   console.log(`Proxy listening on ${port}`);
-  startForexBot();
+  forexFeeds = startForexBot() || [];
 });
+
+const shutdown = () => {
+  for (const f of forexFeeds) f.stop();
+  server.close(() => process.exit(0));
+};
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

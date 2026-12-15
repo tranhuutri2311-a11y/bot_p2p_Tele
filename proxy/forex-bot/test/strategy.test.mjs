@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { calcIndicators } from '../indicators.mjs';
 import { SignalV30Engine, formatSignalMessage } from '../strategy.mjs';
 import { TelegramNotifier } from '../telegram.mjs';
+import { resolveStreamsConfig } from '../index.mjs';
 
 test('calcIndicators computes EMA, MACD, RSI, ATR matching Pine Script lengths', () => {
   // 40 rising bars then a dip
@@ -144,4 +145,20 @@ test('TelegramNotifier isolates tradeId keys across timeframes', () => {
   const k15 = notifier._key({ tradeId: 1, timeframeLabel: '15m' });
   assert.notEqual(k1, k5);
   assert.notEqual(k5, k15);
+});
+
+test('resolveStreamsConfig parses FOREX_STREAMS JSON array with defaults', () => {
+  const streams = resolveStreamsConfig({
+    FOREX_BOT_TOKEN: 'tok123',
+    FOREX_STREAMS: JSON.stringify([
+      { chatId: '-1006022766906', symbol: 'OANDA:XAUUSD', timeframes: ['1', '5', '15'], priceDecimals: 2 },
+      { chatId: '-1005610220646', symbol: 'BINANCE:BTCUSDT', timeframes: ['5'], priceDecimals: 2 },
+    ]),
+  });
+
+  assert.equal(streams.length, 2);
+  assert.equal(streams[0].botToken, 'tok123');
+  assert.deepEqual(streams[0].timeframes, ['1', '5', '15']);
+  assert.equal(streams[1].symbol, 'BINANCE:BTCUSDT');
+  assert.deepEqual(streams[1].timeframes, ['5']);
 });
