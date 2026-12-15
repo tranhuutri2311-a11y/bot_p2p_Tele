@@ -1,6 +1,7 @@
 import { calcIndicators } from './indicators.mjs';
 
 export const DEFAULT_CONFIG = {
+  exchange: '',
   symbolName: 'XAUUSD',
   timeframeLabel: '1m',
   priceDecimals: 2,
@@ -33,7 +34,8 @@ export const DEFAULT_CONFIG = {
 
 export function formatSignalMessage(event, priceDecimals = 2) {
   const side = event.dir === 1 ? 'Buy' : 'Sell';
-  const header = `${side} ${event.symbolName} (${event.timeframeLabel})`;
+  const ex = event.exchange ? ` - ${event.exchange}` : '';
+  const header = `${side} ${event.symbolName} (${event.timeframeLabel})${ex}`;
   const px = (v) => Number(v).toFixed(priceDecimals);
 
   switch (event.type) {
@@ -131,6 +133,7 @@ export class SignalV30Engine {
           dir: dirNow,
           price: this.tp1P,
           time: bar.time,
+          exchange: this.cfg.exchange,
           symbolName: this.cfg.symbolName,
           timeframeLabel: this.cfg.timeframeLabel,
         });
@@ -148,6 +151,7 @@ export class SignalV30Engine {
             dir: dirNow,
             price: outcome === 2 ? this.tp2P : this.slP,
             time: bar.time,
+            exchange: this.cfg.exchange,
             symbolName: this.cfg.symbolName,
             timeframeLabel: this.cfg.timeframeLabel,
           });
@@ -235,6 +239,7 @@ export class SignalV30Engine {
         tp1P: this.tp1P,
         tp2P: this.tp2P,
         time: curBar.time,
+        exchange: this.cfg.exchange,
         symbolName: this.cfg.symbolName,
         timeframeLabel: this.cfg.timeframeLabel,
       });

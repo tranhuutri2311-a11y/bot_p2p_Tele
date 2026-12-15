@@ -98,7 +98,7 @@ export function startForexBot() {
   const feeds = [];
 
   for (const cfg of validStreams) {
-    const symbolName = cfg.symbol.includes(':') ? cfg.symbol.split(':')[1] : cfg.symbol;
+    const [exchange, symbolName] = cfg.symbol.includes(':') ? cfg.symbol.split(':') : ['', cfg.symbol];
     const notifier = new TelegramNotifier({
       botToken: cfg.botToken,
       chatId: cfg.chatId,
@@ -126,6 +126,7 @@ export function startForexBot() {
       streamState.timeframes[tfLabel] = tfState;
 
       const engine = new SignalV30Engine({
+        exchange,
         symbolName,
         timeframeLabel: tfLabel,
         priceDecimals: cfg.priceDecimals,

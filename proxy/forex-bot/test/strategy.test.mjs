@@ -104,6 +104,7 @@ test('formatSignalMessage matches Telegram screenshot format', () => {
   const entryMsg = formatSignalMessage({
     type: 'ENTRY',
     dir: 1,
+    exchange: 'OANDA',
     symbolName: 'XAUUSD',
     timeframeLabel: '1m',
     entryP: 3777.5,
@@ -113,12 +114,16 @@ test('formatSignalMessage matches Telegram screenshot format', () => {
   });
   assert.equal(
     entryMsg,
-    'Buy XAUUSD (1m)\nEntry 3777.50\nSL 3772.13\nTP1 3785.57\nTP2 3804.39',
+    'Buy XAUUSD (1m) - OANDA\nEntry 3777.50\nSL 3772.13\nTP1 3785.57\nTP2 3804.39',
   );
 
   assert.equal(
-    formatSignalMessage({ type: 'TP1', dir: 1, symbolName: 'XAUUSD', timeframeLabel: '1m' }),
-    'Buy XAUUSD (1m)\nTP1 hit',
+    formatSignalMessage({ type: 'ENTRY', dir: 1, exchange: 'BINANCE', symbolName: 'BTCUSDT', timeframeLabel: '5m', entryP: 45000, slP: 44800, tp1P: 45300, tp2P: 46000 }),
+    'Buy BTCUSDT (5m) - BINANCE\nEntry 45000.00\nSL 44800.00\nTP1 45300.00\nTP2 46000.00',
+  );
+  assert.equal(
+    formatSignalMessage({ type: 'TP1', dir: 1, exchange: 'OANDA', symbolName: 'XAUUSD', timeframeLabel: '1m' }),
+    'Buy XAUUSD (1m) - OANDA\nTP1 hit',
   );
   assert.equal(
     formatSignalMessage({ type: 'SL_AFTER_TP1', dir: 1, symbolName: 'XAUUSD', timeframeLabel: '1m' }),
