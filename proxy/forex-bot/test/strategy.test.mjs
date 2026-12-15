@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calcIndicators } from '../indicators.mjs';
 import { SignalV30Engine, formatSignalMessage } from '../strategy.mjs';
+import { TelegramNotifier } from '../telegram.mjs';
 
 test('calcIndicators computes EMA, MACD, RSI, ATR matching Pine Script lengths', () => {
   // 40 rising bars then a dip
@@ -130,4 +131,17 @@ test('formatSignalMessage matches Telegram screenshot format', () => {
     formatSignalMessage({ type: 'TP2', dir: 1, symbolName: 'XAUUSD', timeframeLabel: '1m' }),
     'Buy XAUUSD (1m)\nTP2 hit',
   );
+  assert.equal(
+    formatSignalMessage({ type: 'TP1', dir: 1, symbolName: 'XAUUSD', timeframeLabel: '15m' }),
+    'Buy XAUUSD (15m)\nTP1 hit',
+  );
+});
+
+test('TelegramNotifier isolates tradeId keys across timeframes', () => {
+  const notifier = new TelegramNotifier({ botToken: 't', chatId: 'c' });
+  const k1 = notifier._key({ tradeId: 1, timeframeLabel: '1m' });
+  const k5 = notifier._key({ tradeId: 1, timeframeLabel: '5m' });
+  const k15 = notifier._key({ tradeId: 1, timeframeLabel: '15m' });
+  assert.notEqual(k1, k5);
+  assert.notEqual(k5, k15);
 });

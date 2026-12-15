@@ -8,6 +8,10 @@ export class TelegramNotifier {
     this.tradeMessageIds = new Map();
   }
 
+  _key(event) {
+    return `${event.timeframeLabel || ''}:${event.tradeId}`;
+  }
+
   async sendEvent(event) {
     const text = formatSignalMessage(event, this.priceDecimals);
     const payload = {
@@ -15,8 +19,9 @@ export class TelegramNotifier {
       text,
     };
 
+    const key = this._key(event);
     if (event.type !== 'ENTRY') {
-      const replyId = this.tradeMessageIds.get(event.tradeId);
+      const replyId = this.tradeMessageIds.get(key);
       if (replyId) payload.reply_to_message_id = replyId;
     }
 
@@ -33,13 +38,13 @@ export class TelegramNotifier {
     }
 
     if (event.type === 'ENTRY') {
-      this.tradeMessageIds.set(event.tradeId, data.result.message_id);
-      if (this.tradeMessageIds.size > 50) {
+      this.tradeMessageIds.set(key, data.result.message_id);
+      if (this.tradeMessageIds.size > 150) {
         const oldestKey = this.tradeMessageIds.keys().next().value;
         this.tradeMessageIds.delete(oldestKey);
       }
     } else if (event.type !== 'TP1') {
-      this.tradeMessageIds.delete(event.tradeId);
+      this.tradeMessageIds.delete(key);
     }
 
     return data.result;

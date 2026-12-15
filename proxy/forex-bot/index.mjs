@@ -5,15 +5,12 @@ import { TelegramNotifier } from './telegram.mjs';
 let state = {
   enabled: false,
   symbol: null,
-  timeframe: null,
-  lastBarTime: null,
-  lastPrice: null,
-  activePos: 0,
+  timeframes: {},
   lastError: null,
 };
 
 export function getForexStatus() {
-  return { ...state };
+  return { ...state, timeframes: { ...state.timeframes } };
 }
 
 function numEnv(name, fallback) {
@@ -21,6 +18,13 @@ function numEnv(name, fallback) {
   if (v === undefined || v === '') return fallback;
   const n = Number(v);
   return Number.isFinite(n) ? n : fallback;
+}
+
+function formatTfLabel(tf) {
+  if (tf === '60') return '1h';
+  if (tf === '240') return '4h';
+  if (tf === 'D' || tf === '1D') return '1D';
+  return `${tf}m`;
 }
 
 export function startForexBot() {
@@ -32,22 +36,13 @@ export function startForexBot() {
   }
 
   const symbol = process.env.FOREX_SYMBOL || 'OANDA:XAUUSD';
-  const timeframe = process.env.FOREX_TIMEFRAME || '1';
-  const timeframeLabel = timeframe === '1' ? '1m' : timeframe === '60' ? '1h' : `${timeframe}m`;
+  const rawTfs = process.env.FOREX_TIMEFRAMES || process.env.FOREX_TIMEFRAME || '1,5,15';
+  const timeframes = rawTfs
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
   const symbolName = symbol.includes(':') ? symbol.split(':')[1] : symbol;
   const priceDecimals = numEnv('FOREX_PRICE_DECIMALS', 2);
-
-  const engine = new SignalV30Engine({
-    symbolName,
-    timeframeLabel,
-    priceDecimals,
-    slMult: numEnv('FOREX_SL_MULT', 2.0),
-    minAtr: numEnv('FOREX_MIN_ATR', 2.0),
-    rr: numEnv('FOREX_RR', 5.0),
-    tp1Pct: numEnv('FOREX_TP1_PCT', 30.0),
-    entryMode: process.env.FOREX_ENTRY_MODE || 'Xu hướng mới hình thành',
-    filterMode: process.env.FOREX_FILTER_MODE || 'RSI',
-  });
 
   const notifier = new TelegramNotifier({ botToken, chatId, priceDecimals });
 
@@ -63,41 +58,62 @@ export function startForexBot() {
     }
   };
 
-  state = { ...state, enabled: true, symbol, timeframe };
+  state = { enabled: true, symbol, timeframes: {}, lastError: null };
+  const feeds = [];
 
-  const feed = new TvFeed({
-    symbol,
-    timeframe,
-    onWarmup: (closedBars) => {
-      engine.warmup(closedBars);
-      const last = closedBars.at(-1);
-      if (last) {
-        state.lastBarTime = last.time;
-        state.lastPrice = last.close;
-      }
-      state.activePos = engine.pos;
-      console.log(`[ForexBot] Warmed up ${closedBars.length} bars for ${symbol} (${timeframeLabel}), activePos=${engine.pos}`);
-    },
-    onBarClose: (bar) => {
-      state.lastBarTime = bar.time;
-      state.lastPrice = bar.close;
-      const events = engine.onBarClose(bar);
-      state.activePos = engine.pos;
-      dispatchEvents(events);
-    },
-    onBarUpdate: (bar) => {
-      state.lastPrice = bar.close;
-      const events = engine.onBarUpdate(bar);
-      state.activePos = engine.pos;
-      dispatchEvents(events);
-    },
-    onError: (err) => {
-      state.lastError = String(err);
-      console.error('[ForexBot] Feed error:', state.lastError);
-    },
-  });
+  for (const tf of timeframes) {
+    const tfLabel = formatTfLabel(tf);
+    const tfState = { lastBarTime: null, lastPrice: null, activePos: 0 };
+    state.timeframes[tfLabel] = tfState;
 
-  feed.start();
-  console.log(`[ForexBot] Started for ${symbol} (${timeframeLabel})`);
-  return feed;
+    const engine = new SignalV30Engine({
+      symbolName,
+      timeframeLabel: tfLabel,
+      priceDecimals,
+      slMult: numEnv('FOREX_SL_MULT', 2.0),
+      minAtr: numEnv('FOREX_MIN_ATR', 2.0),
+      rr: numEnv('FOREX_RR', 5.0),
+      tp1Pct: numEnv('FOREX_TP1_PCT', 30.0),
+      entryMode: process.env.FOREX_ENTRY_MODE || 'Xu hướng mới hình thành',
+      filterMode: process.env.FOREX_FILTER_MODE || 'RSI',
+    });
+
+    const feed = new TvFeed({
+      symbol,
+      timeframe: tf,
+      onWarmup: (closedBars) => {
+        engine.warmup(closedBars);
+        const last = closedBars.at(-1);
+        if (last) {
+          tfState.lastBarTime = last.time;
+          tfState.lastPrice = last.close;
+        }
+        tfState.activePos = engine.pos;
+        console.log(`[ForexBot] Warmed up ${closedBars.length} bars for ${symbol} (${tfLabel}), activePos=${engine.pos}`);
+      },
+      onBarClose: (bar) => {
+        tfState.lastBarTime = bar.time;
+        tfState.lastPrice = bar.close;
+        const events = engine.onBarClose(bar);
+        tfState.activePos = engine.pos;
+        dispatchEvents(events);
+      },
+      onBarUpdate: (bar) => {
+        tfState.lastPrice = bar.close;
+        const events = engine.onBarUpdate(bar);
+        tfState.activePos = engine.pos;
+        dispatchEvents(events);
+      },
+      onError: (err) => {
+        state.lastError = `[${tfLabel}] ${String(err)}`;
+        console.error(`[ForexBot][${tfLabel}] Feed error:`, err);
+      },
+    });
+
+    feed.start();
+    feeds.push(feed);
+    console.log(`[ForexBot] Started for ${symbol} (${tfLabel})`);
+  }
+
+  return feeds;
 }
