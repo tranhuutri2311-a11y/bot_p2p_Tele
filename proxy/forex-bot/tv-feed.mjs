@@ -31,7 +31,7 @@ function toBar(v) {
 }
 
 export class TvFeed {
-  constructor({ symbol = 'OANDA:XAUUSD', timeframe = '1', historyBars = 300, onWarmup, onBarClose, onBarUpdate, onError }) {
+  constructor({ symbol = 'OANDA:XAUUSD', timeframe = '1', historyBars = 2000, onWarmup, onBarClose, onBarUpdate, onError }) {
     this.symbol = symbol;
     this.timeframe = timeframe;
     this.historyBars = historyBars;
