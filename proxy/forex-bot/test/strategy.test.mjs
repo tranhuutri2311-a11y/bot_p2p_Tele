@@ -152,20 +152,100 @@ test('TelegramNotifier isolates tradeId keys across timeframes', () => {
   assert.notEqual(k5, k15);
 });
 
-test('resolveStreamsConfig parses FOREX_STREAMS JSON array with defaults', () => {
+test('resolveStreamsConfig parses FOREX_STREAMS JSON array with defaults and per-tf overrides', () => {
   const streams = resolveStreamsConfig({
     FOREX_BOT_TOKEN: 'tok123',
     FOREX_STREAMS: JSON.stringify([
       { chatId: '-1006022766906', symbol: 'OANDA:XAUUSD', timeframes: ['1', '5', '15'], priceDecimals: 2 },
-      { chatId: '-1005610220646', symbol: 'BINANCE:BTCUSDT', timeframes: ['5'], priceDecimals: 2 },
+      {
+        chatId: '-1005610220646',
+        symbol: 'BINANCE:BTCUSDT.P',
+        timeframes: [{ tf: '5', slMult: 2.5, beOn: true, filterMode: 'Stochastic' }],
+        priceDecimals: 2,
+      },
     ]),
   });
 
   assert.equal(streams.length, 2);
   assert.equal(streams[0].botToken, 'tok123');
-  assert.deepEqual(streams[0].timeframes, ['1', '5', '15']);
-  assert.equal(streams[1].symbol, 'BINANCE:BTCUSDT');
-  assert.deepEqual(streams[1].timeframes, ['5']);
+  assert.deepEqual(streams[0].timeframes.map((t) => t.tf), ['1', '5', '15']);
+  assert.equal(streams[1].symbol, 'BINANCE:BTCUSDT.P');
+  assert.equal(streams[1].timeframes[0].tf, '5');
+  assert.equal(streams[1].timeframes[0].slMult, 2.5);
+  assert.equal(streams[1].timeframes[0].beOn, true);
+  assert.equal(streams[1].timeframes[0].filterMode, 'Stochastic');
+});
+
+test('SignalV30Engine with beOn=true moves SL to entry only on bars after TP1 bar', () => {
+  const engine = new SignalV30Engine({
+    slMult: 2.0,
+    minAtr: 2.0,
+    rr: 1.5,
+    tp1Pct: 20.0,
+    beOn: true,
+  });
+
+  const warmupBars = Array.from({ length: 30 }, (_, i) => ({
+    time: 1000 + i * 60,
+    open: 3700 - i * 0.5,
+    high: 3702 - i * 0.5,
+    low: 3698 - i * 0.5,
+    close: 3699.5 - i * 0.5,
+  }));
+  engine.warmup(warmupBars);
+
+  let entryEvent = null;
+  const t = 1000 + 30 * 60;
+  for (let i = 0; i < 15; i++) {
+    const base = 3685 + i * 2.2;
+    const events = engine.onBarClose({
+      time: t + i * 60,
+      open: base,
+      high: base + 2.5,
+      low: base - 1.5,
+      close: base + 2.0,
+    });
+    const found = events.find((e) => e.type === 'ENTRY');
+    if (found) {
+      entryEvent = found;
+      break;
+    }
+  }
+  assert.ok(entryEvent);
+
+  // Bar after entry hits TP1, then pulls back to entryP on SAME bar -> should NOT trigger BE on same bar
+  const tp1BarTime = entryEvent.time + 60;
+  const ev1 = engine.onBarUpdate({
+    time: tp1BarTime,
+    open: entryEvent.entryP,
+    high: entryEvent.tp1P + 0.1,
+    low: entryEvent.entryP,
+    close: entryEvent.tp1P,
+  });
+  assert.equal(ev1[0]?.type, 'TP1');
+
+  const evSameBarPullback = engine.onBarUpdate({
+    time: tp1BarTime,
+    open: entryEvent.entryP,
+    high: entryEvent.tp1P + 0.1,
+    low: entryEvent.entryP - 0.1,
+    close: entryEvent.entryP,
+  });
+  assert.equal(evSameBarPullback.length, 0);
+
+  // Next bar pulls back to entryP -> triggers BE_AFTER_TP1
+  const evNextBar = engine.onBarUpdate({
+    time: tp1BarTime + 60,
+    open: entryEvent.entryP + 0.5,
+    high: entryEvent.entryP + 0.5,
+    low: entryEvent.entryP - 0.1,
+    close: entryEvent.entryP,
+  });
+  assert.equal(evNextBar[0]?.type, 'BE_AFTER_TP1');
+  assert.equal(
+    formatSignalMessage(evNextBar[0]),
+    'Buy XAUUSD (1m)\nBE hit after TP1',
+  );
 });
 
 test('TelegramNotifier retries on transient fetch error and resends missing ENTRY before reply', async () => {

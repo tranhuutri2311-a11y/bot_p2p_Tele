@@ -27,6 +27,12 @@ function numEnv(name, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+function boolEnv(name, fallback) {
+  const v = process.env[name];
+  if (v === undefined || v === '') return fallback;
+  return v === 'true' || v === '1';
+}
+
 function formatTfLabel(tf) {
   if (tf === '60') return '1h';
   if (tf === '240') return '4h';
@@ -34,46 +40,74 @@ function formatTfLabel(tf) {
   return `${tf}m`;
 }
 
+function normalizeTimeframeEntry(tfItem, streamDefaults) {
+  if (typeof tfItem === 'string' || typeof tfItem === 'number') {
+    return { ...streamDefaults, tf: String(tfItem).trim() };
+  }
+  return {
+    ...streamDefaults,
+    ...tfItem,
+    tf: String(tfItem.tf || tfItem.timeframe || '1').trim(),
+  };
+}
+
 export function resolveStreamsConfig(env = process.env) {
   const defaultBotToken = env.FOREX_BOT_TOKEN;
+  const defaultBeOn = env.FOREX_BE_ON === 'true' || env.FOREX_BE_ON === '1';
+
   if (env.FOREX_STREAMS) {
     const parsed = JSON.parse(env.FOREX_STREAMS);
     if (!Array.isArray(parsed)) throw new Error('FOREX_STREAMS must be a JSON array');
-    return parsed.map((item) => ({
-      botToken: item.botToken || defaultBotToken,
-      chatId: String(item.chatId),
-      symbol: item.symbol || 'OANDA:XAUUSD',
-      timeframes: (Array.isArray(item.timeframes) ? item.timeframes : String(item.timeframes || '1').split(','))
-        .map((t) => String(t).trim())
-        .filter(Boolean),
-      priceDecimals: item.priceDecimals ?? numEnv('FOREX_PRICE_DECIMALS', 2),
-      slMult: item.slMult ?? numEnv('FOREX_SL_MULT', 2.0),
-      minAtr: item.minAtr ?? numEnv('FOREX_MIN_ATR', 2.0),
-      rr: item.rr ?? numEnv('FOREX_RR', 5.0),
-      tp1Pct: item.tp1Pct ?? numEnv('FOREX_TP1_PCT', 30.0),
-      entryMode: item.entryMode || env.FOREX_ENTRY_MODE || 'Xu hướng mới hình thành',
-      filterMode: item.filterMode || env.FOREX_FILTER_MODE || 'RSI',
-    }));
+    return parsed.map((item) => {
+      const streamDefaults = {
+        priceDecimals: item.priceDecimals ?? numEnv('FOREX_PRICE_DECIMALS', 2),
+        slMult: item.slMult ?? numEnv('FOREX_SL_MULT', 2.0),
+        minAtr: item.minAtr ?? numEnv('FOREX_MIN_ATR', 2.0),
+        rr: item.rr ?? numEnv('FOREX_RR', 5.0),
+        tp1Pct: item.tp1Pct ?? numEnv('FOREX_TP1_PCT', 30.0),
+        beOn: item.beOn ?? defaultBeOn,
+        entryMode: item.entryMode || env.FOREX_ENTRY_MODE || 'Xu hướng mới hình thành',
+        filterMode: item.filterMode || env.FOREX_FILTER_MODE || 'RSI',
+      };
+      const rawTfs = Array.isArray(item.timeframes)
+        ? item.timeframes
+        : String(item.timeframes || '1').split(',');
+
+      return {
+        botToken: item.botToken || defaultBotToken,
+        chatId: String(item.chatId),
+        symbol: item.symbol || 'OANDA:XAUUSD',
+        priceDecimals: streamDefaults.priceDecimals,
+        timeframes: rawTfs
+          .map((t) => normalizeTimeframeEntry(t, streamDefaults))
+          .filter((t) => t.tf),
+      };
+    });
   }
 
   if (!defaultBotToken || !env.FOREX_CHAT_ID) return [];
   const rawTfs = env.FOREX_TIMEFRAMES || env.FOREX_TIMEFRAME || '1,5,15';
+  const streamDefaults = {
+    priceDecimals: numEnv('FOREX_PRICE_DECIMALS', 2),
+    slMult: numEnv('FOREX_SL_MULT', 2.0),
+    minAtr: numEnv('FOREX_MIN_ATR', 2.0),
+    rr: numEnv('FOREX_RR', 5.0),
+    tp1Pct: numEnv('FOREX_TP1_PCT', 30.0),
+    beOn: boolEnv('FOREX_BE_ON', false),
+    entryMode: env.FOREX_ENTRY_MODE || 'Xu hướng mới hình thành',
+    filterMode: env.FOREX_FILTER_MODE || 'RSI',
+  };
   return [
     {
       botToken: defaultBotToken,
       chatId: String(env.FOREX_CHAT_ID),
       symbol: env.FOREX_SYMBOL || 'OANDA:XAUUSD',
+      priceDecimals: streamDefaults.priceDecimals,
       timeframes: rawTfs
         .split(',')
         .map((s) => s.trim())
-        .filter(Boolean),
-      priceDecimals: numEnv('FOREX_PRICE_DECIMALS', 2),
-      slMult: numEnv('FOREX_SL_MULT', 2.0),
-      minAtr: numEnv('FOREX_MIN_ATR', 2.0),
-      rr: numEnv('FOREX_RR', 5.0),
-      tp1Pct: numEnv('FOREX_TP1_PCT', 30.0),
-      entryMode: env.FOREX_ENTRY_MODE || 'Xu hướng mới hình thành',
-      filterMode: env.FOREX_FILTER_MODE || 'RSI',
+        .filter(Boolean)
+        .map((tf) => ({ ...streamDefaults, tf })),
     },
   ];
 }
@@ -120,7 +154,8 @@ export function startForexBot() {
     const streamState = { chatId: cfg.chatId, symbol: cfg.symbol, timeframes: {} };
     state.streams.push(streamState);
 
-    for (const tf of cfg.timeframes) {
+    for (const tfCfg of cfg.timeframes) {
+      const tf = tfCfg.tf;
       const tfLabel = formatTfLabel(tf);
       const tfState = { lastBarTime: null, lastPrice: null, activePos: 0 };
       streamState.timeframes[tfLabel] = tfState;
@@ -129,13 +164,14 @@ export function startForexBot() {
         exchange,
         symbolName,
         timeframeLabel: tfLabel,
-        priceDecimals: cfg.priceDecimals,
-        slMult: cfg.slMult,
-        minAtr: cfg.minAtr,
-        rr: cfg.rr,
-        tp1Pct: cfg.tp1Pct,
-        entryMode: cfg.entryMode,
-        filterMode: cfg.filterMode,
+        priceDecimals: tfCfg.priceDecimals,
+        slMult: tfCfg.slMult,
+        minAtr: tfCfg.minAtr,
+        rr: tfCfg.rr,
+        tp1Pct: tfCfg.tp1Pct,
+        beOn: tfCfg.beOn,
+        entryMode: tfCfg.entryMode,
+        filterMode: tfCfg.filterMode,
       });
 
       const feed = new TvFeed({

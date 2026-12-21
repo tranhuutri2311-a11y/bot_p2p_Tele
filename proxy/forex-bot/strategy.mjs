@@ -29,6 +29,7 @@ export const DEFAULT_CONFIG = {
   minAtr: 2.0,
   rr: 5.0,
   tp1Pct: 30.0,
+  beOn: false,
   maxBarsHistory: 400,
 };
 
@@ -61,6 +62,8 @@ export function formatSignalMessage(event, priceDecimals = 2) {
       return `${header}\nSL hit`;
     case 'SL_AFTER_TP1':
       return `${header}\nSL hit after TP1`;
+    case 'BE_AFTER_TP1':
+      return `${header}\nBE hit after TP1`;
     default:
       return header;
   }
@@ -77,6 +80,7 @@ export class SignalV30Engine {
     this.tp2P = NaN;
     this.entryBarTime = NaN;
     this.tp1Hit = false;
+    this.tp1BarTime = NaN;
     this.closedBarTime = NaN;
     this.tradeSeq = 0;
     this.activeTradeId = null;
@@ -112,11 +116,13 @@ export class SignalV30Engine {
     this._upsertBar(bar);
     const events = [];
 
-    // 1. Manage open position on bars after entry bar (matches Pine: pos != 0 and bar_index > entryBar)
+    // 1. Manage open position on bars after entry bar (matches Pine v33: pos != 0 and bar_index > entryBar)
     if (this.pos !== 0 && bar.time > this.entryBarTime) {
       const dirNow = this.pos;
       const tradeId = this.activeTradeId;
-      const chartSL = dirNow === 1 ? bar.low <= this.slP : bar.high >= this.slP;
+      const beActive = this.cfg.beOn && this.tp1Hit && bar.time > this.tp1BarTime;
+      const slEff = beActive ? this.entryP : this.slP;
+      const chartSL = dirNow === 1 ? bar.low <= slEff : bar.high >= slEff;
       const chartTP1 = dirNow === 1 ? bar.high >= this.tp1P : bar.low <= this.tp1P;
       const chartTP2 = dirNow === 1 ? bar.high >= this.tp2P : bar.low <= this.tp2P;
 
@@ -126,15 +132,19 @@ export class SignalV30Engine {
 
       // Priority: SL first if both SL and TP hit in same candle
       if (chartSL) {
-        outcome = this.tp1Hit ? 4 : 1;
+        outcome = this.tp1Hit ? (beActive ? 5 : 4) : 1;
         tradeClosed = true;
       } else if (chartTP2) {
-        if (!this.tp1Hit) tp1JustHit = true;
+        if (!this.tp1Hit) {
+          tp1JustHit = true;
+          this.tp1BarTime = bar.time;
+        }
         this.tp1Hit = true;
         outcome = 2;
         tradeClosed = true;
       } else if (chartTP1 && !this.tp1Hit) {
         this.tp1Hit = true;
+        this.tp1BarTime = bar.time;
         tp1JustHit = true;
       }
 
@@ -173,10 +183,10 @@ export class SignalV30Engine {
 
         if (!silent) {
           events.push({
-            type: outcome === 2 ? 'TP2' : outcome === 4 ? 'SL_AFTER_TP1' : 'SL',
+            type: outcome === 2 ? 'TP2' : outcome === 5 ? 'BE_AFTER_TP1' : outcome === 4 ? 'SL_AFTER_TP1' : 'SL',
             tradeId,
             dir: dirNow,
-            price: outcome === 2 ? this.tp2P : this.slP,
+            price: outcome === 2 ? this.tp2P : outcome === 5 ? this.entryP : this.slP,
             time: bar.time,
             exchange: this.cfg.exchange,
             symbolName: this.cfg.symbolName,
@@ -255,6 +265,7 @@ export class SignalV30Engine {
     this.tp1P = this.entryP + ((this.tp2P - this.entryP) * this.cfg.tp1Pct) / 100.0;
     this.entryBarTime = curBar.time;
     this.tp1Hit = false;
+    this.tp1BarTime = NaN;
     this.activeTradeId = ++this.tradeSeq;
 
     if (!silent) {
